@@ -5,13 +5,33 @@ This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
 
+import re
 import time
 import requests
-from requests.exceptions import (SSLError, RequestException, HTTPError)
+from requests.exceptions import (SSLError, RequestException)
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.sunnypilot.models.helpers import is_bundle_version_compatible
 from openpilot.cereal import custom
+
+
+GITHUB_RAW = "https://raw.githubusercontent.com/"
+
+
+def manifest_urls(url: str) -> list[str]:
+  """Official manifest URL plus mirrors that work where raw.githubusercontent.com is blocked.
+
+  gh-proxy keeps the upstream path as-is; jsDelivr serves the same repository file from its CDN.
+  The manifest is only metadata - model artifacts are still verified by their sha256.
+  """
+  urls = [url]
+  if url.startswith(GITHUB_RAW):
+    urls.append("https://gh-proxy.com/" + url)
+    match = re.fullmatch(r"https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/refs/heads/([^/]+)/(.+)", url)
+    if match is not None:
+      owner, repo, branch, path = match.groups()
+      urls.append(f"https://fastly.jsdelivr.net/gh/{owner}/{repo}@{branch}/{path}")
+  return list(dict.fromkeys(urls))
 
 
 class ModelParser:
@@ -138,37 +158,42 @@ class ModelFetcher:
     return "chestnut" if chestnut_present else "qcom"
 
   def _fetch_and_cache_models(self, source: str) -> list[custom.ModelManagerSP.ModelBundle] | None:
-    """Fetches fresh model data from remote and updates cache.
-    Returns None on transport errors. Raises on 404 and other fatal HTTP errors.
+    """Fetches fresh model data from the remote manifest, trying mirrors when needed.
+    Returns None when no source yields a usable manifest; the expired cache is used as fallback.
     """
     model_url, _ = self.MODEL_SOURCES[source]
-    try:
-      response = requests.get(model_url, timeout=10)
+    errors: list[str] = []
 
-      # Explicitly handle 404 differently
-      if response.status_code == 404:
-        cloudlog.error(f"Models URL returned 404 Not Found: {model_url}")
-        raise HTTPError(f"404 Not Found: {model_url}", response=response)
+    for url in manifest_urls(model_url):
+      try:
+        response = requests.get(url, timeout=10)
+        if response.status_code == 404:
+          errors.append(f"{url}: 404 Not Found")
+          continue
 
-      # Raise for any other 4xx/5xx
-      response.raise_for_status()
+        response.raise_for_status()
+        try:
+          json_data = response.json()
+        except ValueError:
+          errors.append(f"{url}: invalid JSON (HTTP {response.status_code})")
+          continue
 
-      json_data = response.json()
-      parsed = self.model_parser.parse_models(json_data)
-      if parsed:
-        self.model_caches[source].set(json_data)
-        cloudlog.debug(f"Successfully updated models cache for {source}")
-      return parsed
+        parsed = self.model_parser.parse_models(json_data)
+        if parsed:
+          self.model_caches[source].set(json_data)
+          cloudlog.debug(f"Successfully updated models cache for {source} from {url}")
+          return parsed
+        errors.append(f"{url}: no compatible model bundles")
+      except requests.ConnectionError as e:
+        errors.append(f"{url}: connection error ({e})")
+      except SSLError as e:
+        errors.append(f"{url}: SSL error ({e})")
+      except RequestException as e:
+        errors.append(f"{url}: {type(e).__name__} ({e})")
+      except Exception as e:
+        errors.append(f"{url}: {type(e).__name__} ({e})")
 
-    except ConnectionError as e:
-      cloudlog.warning(f"DNS/connection error while fetching models: {e}")
-    except SSLError as e:
-      cloudlog.warning(f"SSL error while fetching models: {e}")
-    except RequestException as e:
-      cloudlog.warning(f"Request transport error while fetching models: {e}")
-    except Exception as e:
-      cloudlog.exception(f"Unexpected error fetching models: {e}")
-
+    cloudlog.warning(f"Failed to fetch fresh models manifest for {source}: {'; '.join(errors)}")
     return None
 
   @staticmethod

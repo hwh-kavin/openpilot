@@ -23,7 +23,7 @@ from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 
 from openpilot.sunnypilot import PARAMS_UPDATE_PERIOD
 from openpilot.sunnypilot.selfdrive.controls.controlsd_ext import ControlsExt
-from openpilot.sunnypilot.selfdrive.controls.lib.adjacent_truck import points_from_live_tracks
+from openpilot.sunnypilot.selfdrive.controls.lib.adjacent_truck import lane_arrays_from_model, points_from_live_tracks
 from openpilot.sunnypilot.selfdrive.controls.lib.adjacent_truck_avoid import AdjacentTruckAvoid
 from openpilot.sunnypilot.selfdrive.controls.lib.curvature_lead import apply_curvature_lead, apply_curvature_exit_lead
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import (
@@ -185,10 +185,14 @@ class Controls(ControlsExt):
       if self._adjacent_enabled:
         if self.sm.updated['liveTracks']:
           self._adjacent_live_time = now
-          self._adjacent_avoid.update(DT_MDL, CS.vEgo, points_from_live_tracks(self.sm['liveTracks']),
-                                      model_v2.laneLines, model_v2.laneLineProbs,
-                                      CC.enabled and CC.latActive,
-                                      model_v2.meta.laneChangeState != LaneChangeState.off)
+          lane_lines, lane_probs = lane_arrays_from_model(model_v2)
+          if lane_lines is not None:
+            self._adjacent_avoid.update(DT_MDL, CS.vEgo, points_from_live_tracks(self.sm['liveTracks']),
+                                        lane_lines, lane_probs,
+                                        CC.enabled and CC.latActive,
+                                        model_v2.meta.laneChangeState != LaneChangeState.off)
+          else:
+            self._adjacent_avoid.disengage()
         elif now - self._adjacent_live_time > 0.3:
           # radar stream went stale (not just a blind flank): drop the offset, do not hold it blind
           self._adjacent_avoid.disengage()

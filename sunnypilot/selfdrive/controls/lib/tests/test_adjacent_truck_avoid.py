@@ -13,7 +13,7 @@ V_EGO = 25.0
 
 def lanes(width: float = 3.6, n: int = 21, x_max: float = 100.0):
   x = np.linspace(0.0, x_max, n)
-  return np.vstack([x, np.full(n, width / 2), np.full(n, -width / 2)]), [1.0, 1.0, 1.0, 1.0]
+  return np.vstack([x, np.full(n, -width / 2), np.full(n, width / 2)]), [1.0, 1.0, 1.0, 1.0]
 
 
 def track(d_rel, y_rel, v_rel, rcs=30.0, track_id=7):

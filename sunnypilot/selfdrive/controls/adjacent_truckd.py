@@ -21,7 +21,7 @@ Enable with the "Avoid Large Vehicles in Adjacent Lanes" toggle on the Cruise se
 (param `AdjacentTruckAvoid`). The manager only starts this process while that toggle is on.
 """
 
-import numpy as np
+import time
 
 import cereal.messaging as messaging
 from openpilot.common.params import Params
@@ -29,28 +29,11 @@ from openpilot.common.realtime import DT_MDL, set_core_affinity
 from openpilot.common.swaglog import cloudlog
 
 from openpilot.sunnypilot.selfdrive.controls.lib.adjacent_truck import (
-  AdjacentTruckDetector, PHASE_IDLE, points_from_live_tracks,
+  AdjacentTruckDetector, PHASE_IDLE, lane_arrays_from_model, points_from_live_tracks,
 )
 
 PUBLISH_PERIOD = 0.5   # s, a Param write is a syscall - 2 Hz is plenty for a consumer
 TOGGLE_PERIOD = 1.0    # s, re-read the enable flag; the manager also gates process start on it
-
-
-def lane_arrays(model_v2):
-  """Stack the left/right lane lines into a (3, N) array matching AdjacentTruckDetector."""
-  lines = model_v2.laneLines
-  if len(lines) <= 2:
-    return None, None
-
-  n = len(lines[0].x)
-  if n < 2:
-    return None, None
-
-  arr = np.empty((3, n), dtype=float)
-  arr[0] = np.asarray(lines[0].x, dtype=float)
-  arr[1] = np.asarray(lines[1].y, dtype=float)
-  arr[2] = np.asarray(lines[2].y, dtype=float)
-  return arr, list(model_v2.laneLineProbs)
 
 
 def main() -> None:
@@ -81,7 +64,7 @@ def main() -> None:
         params.put_bool("AdjacentTruckAvoid", False, block=True)
       except Exception:
         cloudlog.exception("adjacent_truckd could not clear AdjacentTruckAvoid")
-    raise SystemExit(0)
+    raise SystemExit(0) from None
 
 
 def _run(params: Params) -> None:
@@ -104,21 +87,22 @@ def _run(params: Params) -> None:
       enabled = params.get_bool("AdjacentTruckAvoid")
 
     points = points_from_live_tracks(sm['liveTracks']) if sm.valid['liveTracks'] else []
-    lane_lines, lane_probs = lane_arrays(sm['modelV2'])
+    lane_lines, lane_probs = lane_arrays_from_model(sm['modelV2'])
     engaged = bool(sm['carControl'].enabled and sm['carControl'].latActive)
 
     det = detector.update(DT_MDL, sm['carState'].vEgo, points, lane_lines, lane_probs, engaged, enabled)
 
     if det.phase != last_phase:
       if det.phase != PHASE_IDLE:
-        cloudlog.info(f"adjacent_truckd: {det.phase} side={det.side:+d} span={det.span:.1f}m "
-                      f"rcs={det.rcs:.1f}dBsm dRel={det.d_rel:.1f}m vTruck={det.v_truck:.1f}m/s")
+        cloudlog.info("adjacent_truckd: phase=%s side=%+d span=%.1fm rcs=%.1fdBsm dRel=%.1fm vTruck=%.1fm/s",
+                      det.phase, det.side, det.span, det.rcs, det.d_rel, det.v_truck)
       last_phase = det.phase
 
     publish_t += DT_MDL
     if publish_t >= PUBLISH_PERIOD:
       publish_t = 0.0
       params.put("AdjacentTruckState", {
+        "updatedAt": time.monotonic(),
         "active": bool(det.active),
         "phase": det.phase,
         "side": int(det.side),

@@ -1,11 +1,28 @@
 import contextlib
 import gc
 import os
+import shutil
+import tempfile
 import pytest
 
 from openpilot.common.prefix import OpenpilotPrefix
 from openpilot.system.manager import manager
-from openpilot.system.hardware import TICI, HARDWARE
+from openpilot.system.hardware import PC, TICI, HARDWARE
+
+# On a device Paths.log_root() is /data/media/0/realdata. Tests that exercise the deleter would
+# otherwise delete real routes (and tests that write segments would pollute them). Keep test data
+# in a scratch directory; an explicitly set LOG_ROOT still wins. Prefer /data/tmp so the deleter
+# tests get a filesystem with xattr support.
+_test_log_root = None
+if not PC and "LOG_ROOT" not in os.environ:
+  _test_log_root = tempfile.mkdtemp(prefix="openpilot_test_realdata_",
+                                    dir="/data/tmp" if os.path.isdir("/data/tmp") else None)
+  os.environ["LOG_ROOT"] = _test_log_root
+
+
+def pytest_sessionfinish(session, exitstatus):
+  if _test_log_root is not None:
+    shutil.rmtree(_test_log_root, ignore_errors=True)
 
 # these are heavy CI-only tests, invoked explicitly in .github/workflows/tests.yaml
 collect_ignore = [
@@ -45,6 +62,12 @@ def openpilot_function_fixture(request):
     # setup a clean environment for each test
     with OpenpilotPrefix(shared_download_cache=request.node.get_closest_marker("shared_download_cache") is not None) as prefix:
       prefix = os.environ["OPENPILOT_PREFIX"]
+
+      # keep the per-test isolation on device, where Paths.log_root() ignores OPENPILOT_PREFIX
+      if _test_log_root is not None:
+        log_root = os.path.join(_test_log_root, prefix)
+        os.makedirs(log_root, exist_ok=True)
+        os.environ["LOG_ROOT"] = log_root
 
       yield
 

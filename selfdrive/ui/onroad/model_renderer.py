@@ -1,4 +1,5 @@
 import colorsys
+import time
 import numpy as np
 import pyray as rl
 from cereal import messaging, car
@@ -16,6 +17,9 @@ from openpilot.selfdrive.ui.sunnypilot.onroad.model_renderer import ChevronMetri
 CLIP_MARGIN = 500
 MIN_DRAW_DISTANCE = 10.0
 MAX_DRAW_DISTANCE = 100.0
+ADJACENT_STATE_POLL = 0.25
+ADJACENT_STATE_MAX_AGE = 1.5
+ADJACENT_PATH_MAX_OFFSET = 0.4
 
 THROTTLE_COLORS = [
   rl.Color(13, 248, 122, 102),   # HSLF(148/360, 0.94, 0.51, 0.4)
@@ -75,9 +79,12 @@ class ModelRenderer(Widget, ChevronMetrics, ModelRendererSP):
       colors=[],
       stops=[],
     )
+    self._adjacent_state_poll_time = 0.0
+    self._adjacent_path_offset = 0.0
 
     # Get longitudinal control setting from car parameters
-    if car_params := Params().get("CarParams"):
+    self.params = Params()
+    if car_params := self.params.get("CarParams"):
       cp = messaging.log_from_bytes(car_params, car.CarParams)
       self._longitudinal_control = cp.openpilotLongitudinalControl
 
@@ -135,6 +142,7 @@ class ModelRenderer(Widget, ChevronMetrics, ModelRendererSP):
     self._draw_lane_lines()
     self._draw_path(sm)
     self.blendful.draw(self._rect)
+    self._draw_adjacent_path()
 
     if render_lead_indicator and radar_state:
       self._draw_lead_indicator()
@@ -153,6 +161,52 @@ class ModelRenderer(Widget, ChevronMetrics, ModelRendererSP):
     self._lane_line_probs = np.array(model.laneLineProbs, dtype=np.float32)
     self._road_edge_stds = np.array(model.roadEdgeStds, dtype=np.float32)
     self._acceleration_x = np.array(model.acceleration.x, dtype=np.float32)
+
+  def _update_adjacent_path_offset(self):
+    now = time.monotonic()
+    if now - self._adjacent_state_poll_time < ADJACENT_STATE_POLL:
+      return
+
+    self._adjacent_state_poll_time = now
+    self._adjacent_path_offset = 0.0
+    try:
+      state = self.params.get("AdjacentTruckState")
+      if not isinstance(state, dict) or not state.get("active") or state.get("phase") not in ("approach", "hold"):
+        return
+
+      state_age = now - float(state.get("updatedAt", 0.0))
+      offset_target = float(state.get("offsetTarget", 0.0))
+      if state_age <= ADJACENT_STATE_MAX_AGE and np.isfinite(offset_target) and 0.0 < abs(offset_target) <= ADJACENT_PATH_MAX_OFFSET:
+        # Detector offsets are positive-left; model coordinates are positive-right.
+        self._adjacent_path_offset = -offset_target
+    except (TypeError, ValueError, OSError):
+      self._adjacent_path_offset = 0.0
+
+  def _draw_adjacent_path(self):
+    self._update_adjacent_path_offset()
+    if abs(self._adjacent_path_offset) < 1e-3 or self._path.raw_points.size == 0:
+      return
+
+    previous = None
+    for raw_point in self._path.raw_points:
+      distance = float(raw_point[0])
+      if distance > MAX_DRAW_DISTANCE:
+        break
+      if distance < MIN_DRAW_DISTANCE:
+        previous = None
+        continue
+
+      current = self._map_to_screen(
+        distance,
+        float(raw_point[1] + self._adjacent_path_offset),
+        float(raw_point[2] + self._path_offset_z),
+      )
+      if current is not None and previous is not None:
+        start = rl.Vector2(*previous)
+        end = rl.Vector2(*current)
+        rl.draw_line_ex(start, end, 9.0, rl.Color(0, 28, 42, 220))
+        rl.draw_line_ex(start, end, 4.0, rl.Color(0, 220, 255, 245))
+      previous = current
 
   def _update_leads(self, radar_state, path_x_array):
     """Update positions of lead vehicles"""

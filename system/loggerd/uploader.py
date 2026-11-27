@@ -2,6 +2,7 @@
 import json
 import os
 import random
+import re
 import requests
 import threading
 import time
@@ -22,6 +23,13 @@ from openpilot.common.swaglog import cloudlog
 NetworkType = log.DeviceState.NetworkType
 UPLOAD_ATTR_NAME = 'user.upload'
 UPLOAD_ATTR_VALUE = b'1'
+# comma connect identities are 16 lowercase hex characters. Anything else makes the upload URL
+# path invalid (a value like "2025/1/9" inserts slashes) and the API answers with a 404 HTML page.
+DONGLE_ID_RE = re.compile(r"^[0-9a-f]{16}$")
+
+
+def valid_dongle_id(dongle_id) -> bool:
+  return isinstance(dongle_id, str) and DONGLE_ID_RE.fullmatch(dongle_id) is not None
 
 MAX_UPLOAD_SIZES = {
   "qlog": 25*1e6,  # can't be too restrictive here since we use qlogs to find
@@ -141,10 +149,18 @@ class Uploader:
 
   def do_upload(self, key: str, fn: str):
     url_resp = self.api.get("v1.4/" + self.dongle_id + "/upload_url/", timeout=10, path=key, access_token=self.api.get_token())
-    if url_resp.status_code == 412:
+    if url_resp.status_code != 200:
       return url_resp
 
-    url_resp_json = json.loads(url_resp.text)
+    try:
+      url_resp_json = json.loads(url_resp.text)
+    except ValueError:
+      # an unknown dongle id (or a captive portal / proxy) can return 200 text/html; raise so the
+      # caller counts this as a failed upload instead of marking the file as uploaded
+      cloudlog.event("upload_url_invalid_response", error=True, status_code=url_resp.status_code,
+                     content_type=url_resp.headers.get("Content-Type"), body=url_resp.text[:200])
+      raise ValueError(f"upload_url returned non-JSON (HTTP {url_resp.status_code})") from None
+
     url = url_resp_json['url']
     headers = url_resp_json['headers']
     cloudlog.debug("upload_url v1.4 %s %s", url, str(headers))
@@ -240,9 +256,20 @@ def main(exit_event: threading.Event | None = None) -> None:
   params = Params()
   dongle_id = params.get("DongleId")
 
-  if dongle_id is None:
-    cloudlog.info("uploader missing dongle_id")
-    raise Exception("uploader can't start without dongle id")
+  if not valid_dongle_id(dongle_id):
+    cloudlog.event("uploader_invalid_dongle_id", error=True, dongle_id=dongle_id,
+                   reason="expected 16 lowercase hex characters; pair the device with comma connect")
+    # retrying this URL every few minutes can never work and only floods the log and the API.
+    # idle until a valid id is written (pairing does this), then start uploads normally.
+    while not exit_event.is_set():
+      if exit_event.wait(60):
+        return
+      dongle_id = params.get("DongleId")
+      if valid_dongle_id(dongle_id):
+        break
+
+  if exit_event.is_set():
+    return
 
   sm = messaging.SubMaster(['deviceState'])
   uploader = Uploader(dongle_id, Paths.log_root())

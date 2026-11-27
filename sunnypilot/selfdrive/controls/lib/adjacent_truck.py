@@ -119,6 +119,36 @@ RETURN_T = 2.5             # s, nominal time to slide back to lane centre
 IDX_LEFT = 1
 IDX_RIGHT = 2
 
+
+def lane_arrays_from_model(model_v2):
+  """Stack modelV2 lane lines into the (3, N) array the detector expects.
+
+  lane_reference() works on numpy arrays, not the Cap'n Proto lane line structs, so a plain
+  np.asarray(laneLines) raises TypeError. The model gives x for line 0 and y for the two adjacent
+  lines, all sampled at the same longitudinal positions.
+  """
+  try:
+    lines = model_v2.laneLines
+    probs = list(model_v2.laneLineProbs)
+  except AttributeError:
+    return None, None
+
+  if len(lines) <= max(IDX_LEFT, IDX_RIGHT) or len(probs) <= max(IDX_LEFT, IDX_RIGHT):
+    return None, None
+
+  x = np.asarray(lines[0].x, dtype=float)
+  left = np.asarray(lines[IDX_LEFT].y, dtype=float)
+  right = np.asarray(lines[IDX_RIGHT].y, dtype=float)
+  n = min(len(x), len(left), len(right))
+  if n < 2:
+    return None, None
+
+  arr = np.empty((3, n), dtype=float)
+  arr[0] = x[:n]
+  arr[1] = left[:n]
+  arr[2] = right[:n]
+  return arr, probs
+
 PHASE_IDLE = "idle"
 PHASE_APPROACH = "approach"
 PHASE_HOLD = "hold"

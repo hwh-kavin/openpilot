@@ -9,6 +9,7 @@ from openpilot.selfdrive.ui.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView
+from bluepilot.ui.onroad.angle_compass import AngleCompass
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.common.transformations.camera import DEVICE_CAMERAS, DeviceCameraConfig, view_frame_from_device_frame
 from openpilot.common.transformations.orientation import rot_from_euler
@@ -37,6 +38,7 @@ BORDER_COLORS = {
 WIDE_CAM_MAX_SPEED = 10.0  # m/s (22 mph)
 ROAD_CAM_MIN_SPEED = 15.0  # m/s (34 mph)
 INF_POINT = np.array([1000.0, 0.0, 0.0])
+MID_ALERT_HEIGHT = 420  # mid-size onroad alert box height, e.g. "Calibrating: 42%"
 
 
 class AugmentedRoadView(CameraView, AugmentedRoadViewSP, BlindspotRendererMixin):
@@ -60,6 +62,7 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP, BlindspotRendererMixin)
     self._hud_renderer = HudRenderer()
     self.alert_renderer = AlertRenderer()
     self.driver_state_renderer = DriverStateRenderer()
+    self._angle_compass = AngleCompass()
     self._draw_border_enabled = True
 
   def set_draw_border(self, enabled: bool) -> None:
@@ -100,6 +103,9 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP, BlindspotRendererMixin)
 
     # Draw all UI overlays
     self.model_renderer.render(self._content_rect)
+    calib = ui_state.sm['liveCalibration']
+    if ui_state.angle_compass and ui_state.status == UIStatus.DISENGAGED:
+      self._angle_compass.render(self._content_rect, calib.rpyCalib, self.BLIND_SPOT_WIDTH, MID_ALERT_HEIGHT)
     AugmentedRoadViewSP.update_fade_out_bottom_overlay(self, self._content_rect)
     self._hud_renderer.render(self._content_rect)
     self.alert_renderer.render(self._content_rect)
