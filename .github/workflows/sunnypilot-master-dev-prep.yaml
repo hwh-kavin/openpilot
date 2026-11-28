@@ -37,15 +37,36 @@ concurrency:
   cancel-in-progress: ${{ inputs.cancel_in_progress || github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
 
 jobs:
+  precheck:
+    runs-on: ubuntu-latest
+    outputs:
+      has_ssh_key: ${{ steps.check.outputs.has_ssh_key }}
+    steps:
+      - name: Check required GitLab SSH key
+        id: check
+        env:
+          GITLAB_SSH_KEY: ${{ secrets.GITLAB_SSH_PRIVATE_KEY || secrets.SSH_PRIVATE_KEY }}
+        run: |
+          if [ -z "$GITLAB_SSH_KEY" ]; then
+            echo "::warning::GITLAB_SSH_PRIVATE_KEY (or SSH_PRIVATE_KEY) is not configured, skipping master-dev prep."
+            echo "has_ssh_key=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_ssh_key=true" >> "$GITHUB_OUTPUT"
+          fi
+
   reset-and-squash:
     runs-on: ubuntu-latest
+    needs: precheck
     if: (
-      (github.event_name == 'workflow_dispatch')
-      || (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
-      || (contains(github.event_name, 'pull_request') && ((github.event.action == 'labeled' && (github.event.label.name == vars.PREBUILT_PR_LABEL || github.event.label.name == 'trust-fork-pr') && contains(github.event.pull_request.labels.*.name, vars.PREBUILT_PR_LABEL))))
+      needs.precheck.outputs.has_ssh_key == 'true'
+      && (
+        (github.event_name == 'workflow_dispatch')
+        || (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+        || (contains(github.event_name, 'pull_request') && ((github.event.action == 'labeled' && (github.event.label.name == vars.PREBUILT_PR_LABEL || github.event.label.name == 'trust-fork-pr') && contains(github.event.pull_request.labels.*.name, vars.PREBUILT_PR_LABEL))))
+      )
       )
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0  # Fetch all history for all branches
           token: ${{ secrets.GITHUB_TOKEN }}
@@ -67,9 +88,10 @@ jobs:
           git config --global user.email 'github-actions[bot]@users.noreply.github.com'
 
       - name: Set up SSH
-        uses: webfactory/ssh-agent@v0.9.0
+        uses: webfactory/ssh-agent@v0.10.0
         with:
-          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+          # Accept either secret name so existing repo/org configurations keep working
+          ssh-private-key: ${{ secrets.GITLAB_SSH_PRIVATE_KEY || secrets.SSH_PRIVATE_KEY }}
 
       - name: Add GitLab public keys
         run: |

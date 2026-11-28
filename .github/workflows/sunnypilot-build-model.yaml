@@ -76,7 +76,7 @@ jobs:
       - name: Checkout commaai/openpilot
         id: checkout_upstream
         continue-on-error: true
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: commaai/openpilot
           ref: ${{ inputs.upstream_branch }}
@@ -85,7 +85,7 @@ jobs:
 
       - name: Fallback to sunnypilot/sunnypilot
         if: steps.checkout_upstream.outcome == 'failure'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: sunnypilot/sunnypilot
           ref: ${{ inputs.upstream_branch }}
@@ -114,7 +114,7 @@ jobs:
       MODEL_NAME: ${{ inputs.custom_name || inputs.upstream_branch }} (${{ needs.get_model.outputs.model_date }})
       REF: ${{ inputs.upstream_branch }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           submodules: recursive
 

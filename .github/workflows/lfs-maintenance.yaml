@@ -20,13 +20,31 @@ on:
         type: string
 
 jobs:
+  precheck:
+    runs-on: ubuntu-latest
+    outputs:
+      has_ssh_key: ${{ steps.check.outputs.has_ssh_key }}
+    steps:
+      - name: Check required GitLab SSH key
+        id: check
+        env:
+          GITLAB_SSH_KEY: ${{ secrets.GITLAB_SSH_PRIVATE_KEY || secrets.SSH_PRIVATE_KEY }}
+        run: |
+          if [ -z "$GITLAB_SSH_KEY" ]; then
+            echo "::warning::GITLAB_SSH_PRIVATE_KEY (or SSH_PRIVATE_KEY) is not configured, skipping LFS sync."
+            echo "has_ssh_key=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_ssh_key=true" >> "$GITHUB_OUTPUT"
+          fi
+
   sync:
     runs-on: ubuntu-latest
-    # Skip if PR is in draft mode
-    if: (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && !github.event.pull_request.head.repo.fork
+    needs: precheck
+    # Skip when the GitLab SSH key secret is missing (e.g. on forks), or if PR is in draft mode
+    if: needs.precheck.outputs.has_ssh_key == 'true' && (github.event_name != 'pull_request' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && !github.event.pull_request.head.repo.fork
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: 'commaai/openpilot'
           ref: ${{ inputs.upstream_branch }}
@@ -41,9 +59,10 @@ jobs:
           git config --global user.email 'action@github.com'
 
       - name: Set up SSH
-        uses: webfactory/ssh-agent@v0.9.0
+        uses: webfactory/ssh-agent@v0.10.0
         with:
-          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+          # Accept either secret name so existing repo/org configurations keep working
+          ssh-private-key: ${{ secrets.GITLAB_SSH_PRIVATE_KEY || secrets.SSH_PRIVATE_KEY }}
 
       - name: Add GitLab public keys
         run: |

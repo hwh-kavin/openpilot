@@ -9,7 +9,27 @@ on:
         type: string
 
 jobs:
+  precheck:
+    runs-on: ubuntu-latest
+    outputs:
+      has_ssh_key: ${{ steps.check.outputs.has_ssh_key }}
+    steps:
+      - name: Check required GitLab SSH key
+        id: check
+        env:
+          GITLAB_SSH_KEY: ${{ secrets.GITLAB_SSH_PRIVATE_KEY || secrets.SSH_PRIVATE_KEY }}
+        run: |
+          if [ -z "$GITLAB_SSH_KEY" ]; then
+            echo "::warning::GITLAB_SSH_PRIVATE_KEY (or SSH_PRIVATE_KEY) is not configured, skipping model publishing."
+            echo "has_ssh_key=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_ssh_key=true" >> "$GITHUB_OUTPUT"
+          fi
+
   setup:
+    needs: precheck
+    # Only run when the GitLab SSH key secret is configured (not the case on forks)
+    if: needs.precheck.outputs.has_ssh_key == 'true'
     runs-on: ubuntu-latest
     outputs:
       json_version: ${{ steps.get-json.outputs.json_version }}
@@ -19,7 +39,7 @@ jobs:
       tinygrad_ref: ${{ steps.get-tinygrad-ref.outputs.tinygrad_ref }}
     steps:
       - name: Checkout sunnypilot repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: sunnypilot/sunnypilot
           path: sunnypilot
@@ -35,7 +55,7 @@ jobs:
           echo "tinygrad_ref is $ref"
 
       - name: Checkout docs repo (sunnypilot-models, gh-pages)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: sunnypilot/sunnypilot-models
           ref: gh-pages
@@ -62,9 +82,9 @@ jobs:
           echo "model_matrix=$(cat matrix.json)" >> $GITHUB_OUTPUT
 
       - name: Set up SSH
-        uses: webfactory/ssh-agent@v0.9.0
+        uses: webfactory/ssh-agent@v0.10.0
         with:
-          ssh-private-key: ${{ secrets.GITLAB_SSH_PRIVATE_KEY }}
+          ssh-private-key: ${{ secrets.GITLAB_SSH_PRIVATE_KEY || secrets.SSH_PRIVATE_KEY }}
       - run: |
           mkdir -p ~/.ssh
           ssh-keyscan -H gitlab.com >> ~/.ssh/known_hosts
@@ -111,10 +131,11 @@ jobs:
           git push origin gh-pages
 
   get_and_build:
-    needs: [setup]
+    needs: [precheck, setup]
+    if: needs.precheck.outputs.has_ssh_key == 'true'
     strategy:
       matrix:
-        model: ${{ fromJson(needs.setup.outputs.model_matrix) }}
+        model: ${{ fromJson(needs.setup.outputs.model_matrix || '[]') }}
       fail-fast: false
     uses: ./.github/workflows/build-single-tinygrad-model.yaml
     with:
@@ -126,9 +147,9 @@ jobs:
     secrets: inherit
 
   retry_failed_models:
-    needs: [setup, get_and_build]
+    needs: [precheck, setup, get_and_build]
     runs-on: ubuntu-latest
-    if: ${{ needs.setup.result != 'failure' && !cancelled() }}
+    if: ${{ needs.precheck.outputs.has_ssh_key == 'true' && needs.setup.result != 'failure' && !cancelled() }}
     outputs:
       retry_matrix: ${{ steps.set-retry-matrix.outputs.retry_matrix }}
     steps:
@@ -148,11 +169,11 @@ jobs:
           echo "retry_matrix=$(cat retry_matrix.json)" >> $GITHUB_OUTPUT
 
   retry_get_and_build:
-    needs: [setup, get_and_build, retry_failed_models]
-    if: ${{ needs.get_and_build.result == 'failure' || (needs.retry_failed_models.outputs.retry_matrix != '[]' && needs.retry_failed_models.outputs.retry_matrix != '') }}
+    needs: [precheck, setup, get_and_build, retry_failed_models]
+    if: ${{ needs.precheck.outputs.has_ssh_key == 'true' && (needs.get_and_build.result == 'failure' || (needs.retry_failed_models.outputs.retry_matrix != '[]' && needs.retry_failed_models.outputs.retry_matrix != '')) }}
     strategy:
       matrix:
-        model: ${{ fromJson(needs.retry_failed_models.outputs.retry_matrix) }}
+        model: ${{ fromJson(needs.retry_failed_models.outputs.retry_matrix || '[]') }}
       fail-fast: false
     uses: ./.github/workflows/build-single-tinygrad-model.yaml
     with:
@@ -166,23 +187,23 @@ jobs:
 
   publish_models:
     name: Publish models sequentially
-    needs: [setup, get_and_build, retry_failed_models, retry_get_and_build]
-    if: ${{ !cancelled() && (needs.get_and_build.result != 'failure' || needs.retry_get_and_build.result == 'success' || (needs.retry_failed_models.outputs.retry_matrix != '[]' && needs.retry_failed_models.outputs.retry_matrix != '')) }}
+    needs: [precheck, setup, get_and_build, retry_failed_models, retry_get_and_build]
+    if: ${{ needs.precheck.outputs.has_ssh_key == 'true' && !cancelled() && (needs.get_and_build.result != 'failure' || needs.retry_get_and_build.result == 'success' || (needs.retry_failed_models.outputs.retry_matrix != '[]' && needs.retry_failed_models.outputs.retry_matrix != '')) }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
-        model: ${{ fromJson(needs.setup.outputs.model_matrix) }}
+        model: ${{ fromJson(needs.setup.outputs.model_matrix || '[]') }}
     env:
       RECOMPILED_DIR: recompiled${{ needs.setup.outputs.recompiled_dir }}
       JSON_FILE: ${{ needs.setup.outputs.json_file }}
       ARTIFACT_NAME_INPUT: ${{ matrix.model.display_name }}
     steps:
       - name: Set up SSH
-        uses: webfactory/ssh-agent@v0.9.0
+        uses: webfactory/ssh-agent@v0.10.0
         with:
-          ssh-private-key: ${{ secrets.GITLAB_SSH_PRIVATE_KEY }}
+          ssh-private-key: ${{ secrets.GITLAB_SSH_PRIVATE_KEY || secrets.SSH_PRIVATE_KEY }}
 
       - name: Add GitLab.com SSH key to known_hosts
         run: |
@@ -202,7 +223,7 @@ jobs:
           cd ..
 
       - name: Checkout docs repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: sunnypilot/sunnypilot-models
           ref: gh-pages
