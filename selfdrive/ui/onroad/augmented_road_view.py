@@ -103,9 +103,9 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP, BlindspotRendererMixin)
 
     # Draw all UI overlays
     self.model_renderer.render(self._content_rect)
-    calib = ui_state.sm['liveCalibration']
     if ui_state.angle_compass and ui_state.status == UIStatus.DISENGAGED:
-      self._angle_compass.render(self._content_rect, calib.rpyCalib, self.BLIND_SPOT_WIDTH, MID_ALERT_HEIGHT)
+      self._angle_compass.render(self._content_rect, self._compass_angles(), self._compass_install_angles(),
+                                 self._compass_heading_deg(), self.BLIND_SPOT_WIDTH, MID_ALERT_HEIGHT)
     AugmentedRoadViewSP.update_fade_out_bottom_overlay(self, self._content_rect)
     self._hud_renderer.render(self._content_rect)
     self.alert_renderer.render(self._content_rect)
@@ -122,6 +122,36 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP, BlindspotRendererMixin)
     # Draw colored border based on driving state
     if self._draw_border_enabled:
       self._draw_border(rect)
+
+  def _compass_angles(self) -> list[float]:
+    """Live device orientation (roll, pitch, yaw in NED), falling back to calibration angles."""
+    sm = ui_state.sm
+    if sm.valid.get('livePose', False):
+      orientation = sm['livePose'].orientationNED
+      if orientation.valid:
+        return [orientation.x, orientation.y, orientation.z]
+    return list(sm['liveCalibration'].rpyCalib)
+
+  def _compass_install_angles(self) -> list[float] | None:
+    """Calibrated installation angles of the device relative to the car."""
+    sm = ui_state.sm
+    if sm.valid.get('liveCalibration', False):
+      rpy = list(sm['liveCalibration'].rpyCalib)
+      if len(rpy) == 3 and np.isfinite(rpy).all():
+        return rpy
+    return None
+
+  def _compass_heading_deg(self) -> float | None:
+    """GPS course over ground (true north). None falls back to the relative livePose heading."""
+    sm = ui_state.sm
+    for service in ('gpsLocationExternal', 'gpsLocation'):
+      if not sm.valid.get(service, False):
+        continue
+      gps = sm[service]
+      bearing = float(gps.bearingDeg)
+      if gps.bearingAccuracyDeg != 180.0 and gps.speed > 1.0 and np.isfinite(bearing):
+        return bearing % 360.0
+    return None
 
   def _handle_mouse_press(self, _):
     if not self._hud_renderer.user_interacting() and self._click_callback is not None:

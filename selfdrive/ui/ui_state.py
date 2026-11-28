@@ -45,6 +45,7 @@ class UIState(UIStateSP):
         "controlsState",
         "onroadEvents",
         "liveCalibration",
+        "livePose",
         "radarState",
         "deviceState",
         "pandaStates",
