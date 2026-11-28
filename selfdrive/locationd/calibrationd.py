@@ -65,6 +65,8 @@ class Calibrator:
     self.param_put = param_put
 
     self.not_car = False
+    # BluePilot: auto-restart an invalid calibration at most once per invalid episode
+    self.auto_reset_done = False
 
     # Read saved calibration
     self.params = Params()
@@ -172,6 +174,7 @@ class Calibrator:
         self.cal_status = log.LiveCalibrationData.Status.uncalibrated
     elif is_calibration_valid(self.rpy):
       self.cal_status = log.LiveCalibrationData.Status.calibrated
+      self.auto_reset_done = False
     else:
       self.cal_status = log.LiveCalibrationData.Status.invalid
 
@@ -189,6 +192,24 @@ class Calibrator:
 
   def handle_v_ego(self, v_ego: float) -> None:
     self.v_ego = v_ego
+
+  def auto_reset_if_invalid(self, engaged: bool, car_recognized: bool) -> bool:
+    # BluePilot: an out-of-range calibration blocks engagement (NO_ENTRY) until the next start.
+    # While openpilot is not engaged, drop it and calibrate from scratch right away instead of
+    # making the driver restart or reset manually. Never reset under an engaged drive, and only
+    # once per invalid episode so a genuinely bad mount keeps reporting "Calibration Invalid".
+    if engaged or not car_recognized or self.auto_reset_done:
+      return False
+    if self.cal_status != log.LiveCalibrationData.Status.invalid:
+      return False
+
+    cloudlog.warning("Calibration invalid (pitch %.3f, yaw %.3f rad) while not engaged; recalibrating from scratch",
+                     float(self.rpy[1]), float(self.rpy[2]))
+    self.params.remove("CalibrationParams")
+    self.reset()
+    self.update_status()
+    self.auto_reset_done = True
+    return True
 
   def get_smooth_rpy(self) -> np.ndarray:
     if self.old_rpy_weight > 0:
@@ -280,13 +301,17 @@ def main() -> NoReturn:
   config_realtime_process([0, 1, 2, 3], 5)
 
   pm = messaging.PubMaster(['liveCalibration'])
-  sm = messaging.SubMaster(['cameraOdometry', 'carState'], poll='cameraOdometry')
+  sm = messaging.SubMaster(['cameraOdometry', 'carState', 'selfdriveState', 'selfdriveStateSP'], poll='cameraOdometry')
 
   params_reader = Params()
   CP = messaging.log_from_bytes(params_reader.get("CarParams", block=True), car.CarParams)
+  # BluePilot: only auto-recalibrate on a recognized car (not mock / not-car mode)
+  car_recognized = CP.brand != 'mock' and not CP.notCar
 
   calibrator = Calibrator(param_put=True)
   calibrator.not_car = CP.notCar
+
+  calib_services = ['cameraOdometry', 'carState']
 
   while 1:
     timeout = 0 if sm.frame == -1 else 100
@@ -304,9 +329,17 @@ def main() -> NoReturn:
       if DEBUG and new_rpy is not None:
         print('got new rpy', new_rpy)
 
+    # BluePilot: restart calibration from scratch when it went invalid while openpilot isn't engaged.
+    # Wait until both control state services were seen so a mid-drive restart can't reset under an
+    # engaged drive (MADS can stay active while selfdriveState.active is false).
+    if sm.seen['selfdriveState'] and sm.seen['selfdriveStateSP']:
+      engaged = sm['selfdriveState'].active or sm['selfdriveStateSP'].mads.active
+      if calibrator.auto_reset_if_invalid(engaged, car_recognized):
+        calibrator.send_data(pm, sm.all_checks(calib_services))
+
     # 4Hz driven by cameraOdometry
     if sm.frame % 5 == 0:
-      calibrator.send_data(pm, sm.all_checks())
+      calibrator.send_data(pm, sm.all_checks(calib_services))
 
 
 if __name__ == "__main__":

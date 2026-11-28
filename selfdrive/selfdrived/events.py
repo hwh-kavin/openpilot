@@ -635,8 +635,9 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
   # and attaching while making sure the device is pointed straight forward and is level.
   # See https://comma.ai/setup for more information
   # BluePilot: an invalid mount angle no longer soft-disables an engaged drive. The alert stays up and
-  # re-engagement is blocked (NO_ENTRY); calibrationd discards an out-of-range cached calibration at
-  # the next start and calibrates from scratch, so the driver doesn't have to reset manually.
+  # re-engagement is blocked (NO_ENTRY). calibrationd discards an out-of-range cached calibration at
+  # the next start, and once openpilot is not engaged (recognized cars only) it drops it and
+  # recalibrates from scratch right away, so the driver doesn't have to restart or reset manually.
   EventName.calibrationInvalid: {
     ET.PERMANENT: calibration_invalid_alert,
     ET.NO_ENTRY: NoEntryAlert("Calibration Invalid: Remount Device & Recalibrate"),

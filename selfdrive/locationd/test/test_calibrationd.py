@@ -73,6 +73,26 @@ class TestCalibrationd:
     np.testing.assert_allclose(c.rpy, [0.0, 0.0, YAW_LIMITS[1] + 0.01])
     assert c.cal_status == log.LiveCalibrationData.Status.invalid
 
+  def test_auto_reset_invalid_while_not_engaged(self):
+    Params().remove("CalibrationParams")
+    c = Calibrator(param_put=True)
+    process_messages(c, [0.0, 0.0, float(YAW_LIMITS[1]) + 0.01], BLOCK_SIZE * INPUTS_NEEDED)
+    assert c.cal_status == log.LiveCalibrationData.Status.invalid
+
+    # never reset under an engaged drive or on an unrecognized car
+    assert not c.auto_reset_if_invalid(engaged=True, car_recognized=True)
+    assert not c.auto_reset_if_invalid(engaged=False, car_recognized=False)
+    assert c.cal_status == log.LiveCalibrationData.Status.invalid
+
+    # disengaged on a recognized car: drop the invalid calibration and start over
+    assert c.auto_reset_if_invalid(engaged=False, car_recognized=True)
+    assert c.valid_blocks == 0
+    np.testing.assert_allclose(c.rpy, np.zeros(3))
+    assert c.cal_status == log.LiveCalibrationData.Status.uncalibrated
+    assert Params().get("CalibrationParams") is None
+
+    # only once per invalid episode
+    assert not c.auto_reset_if_invalid(engaged=False, car_recognized=True)
 
   def test_calibration_basics(self):
     c = Calibrator(param_put=False)
