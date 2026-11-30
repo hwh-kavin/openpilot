@@ -40,9 +40,8 @@ class VisualsLayout(Widget):
         None,
       ),
       "AngleCompass": (
-        lambda: tr("Calibration Angle Compass"),
-        tr("Show a small semi-transparent compass with the device's live pitch, yaw, and roll angles on the driving screen " +
-           "while openpilot is not engaged."),
+        lambda: tr("Compass Angle Display"),
+        tr("Show the compass at the bottom-left and live pitch, yaw, and roll angles at the bottom-right of the driving screen."),
         None,
       ),
       "RainbowMode": (

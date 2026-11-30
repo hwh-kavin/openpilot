@@ -38,7 +38,7 @@ BORDER_COLORS = {
 WIDE_CAM_MAX_SPEED = 10.0  # m/s (22 mph)
 ROAD_CAM_MIN_SPEED = 15.0  # m/s (34 mph)
 INF_POINT = np.array([1000.0, 0.0, 0.0])
-MID_ALERT_HEIGHT = 420  # mid-size onroad alert box height, e.g. "Calibrating: 42%"
+COMPASS_BOTTOM_MARGIN = 92  # clear the 61px bottom developer bar with extra spacing
 
 
 class AugmentedRoadView(CameraView, AugmentedRoadViewSP, BlindspotRendererMixin):
@@ -103,9 +103,9 @@ class AugmentedRoadView(CameraView, AugmentedRoadViewSP, BlindspotRendererMixin)
 
     # Draw all UI overlays
     self.model_renderer.render(self._content_rect)
-    if ui_state.angle_compass and ui_state.status == UIStatus.DISENGAGED:
+    if ui_state.angle_compass:
       self._angle_compass.render(self._content_rect, self._compass_angles(), self._compass_install_angles(),
-                                 self._compass_heading_deg(), self.BLIND_SPOT_WIDTH, MID_ALERT_HEIGHT)
+                                 self._compass_heading_deg(), self.BLIND_SPOT_WIDTH, COMPASS_BOTTOM_MARGIN)
     AugmentedRoadViewSP.update_fade_out_bottom_overlay(self, self._content_rect)
     self._hud_renderer.render(self._content_rect)
     self.alert_renderer.render(self._content_rect)

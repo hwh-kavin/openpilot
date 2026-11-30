@@ -2617,12 +2617,12 @@ msgid "When enabled, sunnypilot will attempt to manage the built-in cruise contr
 msgstr "启用后，sunnypilot 将尝试通过模拟按钮按压来管理内置巡航控制按键，以提供有限的纵向控制。"
 
 #: ../pythonpath/openpilot/selfdrive/ui/sunnypilot/layouts/settings/visuals.py
-msgid "Calibration Angle Compass"
-msgstr "校准角度罗盘"
+msgid "Compass Angle Display"
+msgstr "罗盘角度显示"
 
 #: ../pythonpath/openpilot/selfdrive/ui/sunnypilot/layouts/settings/visuals.py
-msgid "Show a small semi-transparent compass with the device's live pitch, yaw, and roll angles on the driving screen while openpilot is not engaged."
-msgstr "在行车界面显示一个小型半透明罗盘，实时显示设备的俯仰角、偏航角和横滚角（仅在 openpilot 未启用时显示）。"
+msgid "Show the compass at the bottom-left and live pitch, yaw, and roll angles at the bottom-right of the driving screen."
+msgstr "启用后，在行车界面左下角显示罗盘，右下角显示实时俯仰角、偏航角和横滚角。"
 
 #: ../pythonpath/openpilot/selfdrive/ui/sunnypilot/layouts/settings/cruise.py
 msgid "Avoid Large Vehicles in Adjacent Lanes"
